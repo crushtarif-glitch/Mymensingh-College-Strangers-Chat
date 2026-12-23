@@ -3,49 +3,46 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Finding Stranger - Mymensingh College Strangers Chat</title>
+  <title>Finding a Stranger...</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, sans-serif; }
     body {
       min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      background: radial-gradient(circle at top, #2e1065, #09090b 70%);
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: radial-gradient(circle at top, #3b0764, #09090b 65%);
       color: #f4f4f5;
     }
     .card {
       width: 100%;
-      max-width: 420px;
+      max-width: 380px;
+      padding: 28px 22px;
+      border-radius: 18px;
       background: rgba(24, 24, 27, 0.94);
-      border: 1px solid rgba(168, 85, 247, 0.35);
-      border-radius: 20px;
-      padding: 32px 24px;
+      border: 1px solid #27272a;
       text-align: center;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
     }
     .spinner {
       width: 52px;
       height: 52px;
-      margin: 0 auto 20px;
-      border-radius: 50%;
-      border: 4px solid rgba(168, 85, 247, 0.25);
+      margin: 0 auto 18px;
+      border: 5px solid #27272a;
       border-top-color: #a855f7;
+      border-radius: 50%;
       animation: spin 0.9s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    h1 { font-size: 22px; margin-bottom: 8px; }
-    p { color: #a1a1aa; font-size: 14px; margin-bottom: 24px; }
-    .btn {
-      display: inline-block;
+    h1 { font-size: 20px; margin-bottom: 8px; }
+    p { font-size: 13px; color: #a1a1aa; margin-bottom: 18px; word-break: break-word; }
+    button {
       width: 100%;
       padding: 12px;
-      border-radius: 12px;
+      border-radius: 10px;
       border: 1px solid #3f3f46;
-      background: #18181b;
-      color: #f4f4f5;
-      font-weight: bold;
+      background: #27272a;
+      color: #fff;
+      font-size: 14px;
       cursor: pointer;
     }
   </style>
@@ -54,8 +51,8 @@
   <div class="card">
     <div class="spinner"></div>
     <h1>Finding a stranger...</h1>
-    <p id="statusText">Checking online students from Mymensingh College.</p>
-    <button id="cancelBtn" class="btn" type="button">Cancel</button>
+    <p id="status">Checking online students from Mymensingh College.</p>
+    <button id="cancelBtn" type="button">Cancel</button>
   </div>
 
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
@@ -63,91 +60,80 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script>
-    let currentUser = null;
-    let roomListenerRef = null;
-    let roomListenerFn = null;
-    let isMatching = false;
+    const statusEl = document.getElementById("status");
+    let currentUid = null;
 
     async function cleanupQueue(uid) {
-      await db.ref("matchQueue/" + uid).remove();
+      if (!uid) return;
+      try { await db.ref("matchQueue/" + uid).remove(); } catch (e) {}
     }
 
-    async function getBlockedSet(uid) {
-      const snap = await db.ref("blocks/" + uid).once("value");
-      const set = new Set();
-      if (snap.exists()) {
-        snap.forEach((child) => {
-          if (child.val() === true) set.add(child.key);
-        });
+    document.getElementById("cancelBtn").addEventListener("click", async () => {
+      await cleanupQueue(currentUid);
+      window.location.href = "index.html";
+    });
+
+    auth.onAuthStateChanged(async (user) => {
+      if (!user) {
+        window.location.href = "auth.html";
+        return;
       }
-      return set;
-    }
+      currentUid = user.uid;
 
-    function listenForRoom(uid) {
-      roomListenerRef = db.ref("userRooms/" + uid);
-      roomListenerFn = (snap) => {
-        const roomId = snap.val();
-        if (roomId) {
-          window.location.href = "chat.html?room=" + encodeURIComponent(roomId);
-        }
-      };
-      roomListenerRef.on("value", roomListenerFn);
-    }
-
-    async function findMatch(user) {
-      if (isMatching) return;
-      isMatching = true;
-
-      const myUid = user.uid;
-      await db.ref("userRooms/" + myUid).remove();
-
-      const myBlocks = await getBlockedSet(myUid);
-      const queueSnap = await db.ref("matchQueue").once("value");
-
-      let candidateUid = null;
-      if (queueSnap.exists()) {
-        const entries = [];
-        queueSnap.forEach((child) => {
-          entries.push({ uid: child.key, data: child.val() || {} });
+      try {
+        await db.ref("users/" + user.uid).update({
+          online: true,
+          lastSeen: Date.now()
         });
-        entries.sort((a, b) => (a.data.joinedAt || 0) - (b.data.joinedAt || 0));
 
-        for (const entry of entries) {
-          if (entry.uid === myUid) continue;
-          if (myBlocks.has(entry.uid)) continue;
-          const theirBlocks = await getBlockedSet(entry.uid);
-          if (theirBlocks.has(myUid)) continue;
-          candidateUid = entry.uid;
+        await db.ref("userRooms/" + user.uid).remove();
+
+        const queueSnap = await db.ref("matchQueue").once("value");
+        const queue = queueSnap.val() || {};
+        const myBlocksSnap = await db.ref("blocks/" + user.uid).once("value");
+        const myBlocks = myBlocksSnap.val() || {};
+
+        let partnerUid = null;
+        for (const uid of Object.keys(queue)) {
+          if (uid === user.uid) continue;
+          if (myBlocks[uid]) continue;
+          const theirBlocksSnap = await db.ref("blocks/" + uid + "/" + user.uid).once("value");
+          if (theirBlocksSnap.exists()) continue;
+          partnerUid = uid;
           break;
         }
-      }
 
-      if (candidateUid) {
-        const txResult = await db.ref("matchQueue/" + candidateUid).transaction((current) => {
-          if (current === null) return null;
-          return null;
-        });
-
-        if (txResult.committed && txResult.snapshot.val() === null) {
-          const roomRef = db.ref("rooms").push();
-          const roomId = roomRef.key;
-          const now = Date.now();
-
-          await roomRef.set({
-            createdAt: now,
+        if (partnerUid) {
+          const roomId = [user.uid, partnerUid].sort().join("_") + "_" + Date.now();
+          await db.ref("rooms/" + roomId).set({
+            createdAt: Date.now(),
             users: {
-              [myUid]: true,
-              [candidateUid]: true
+              [user.uid]: true,
+              [partnerUid]: true
             }
           });
-
-          await db.ref("userRooms/" + candidateUid).set(roomId);
-          await db.ref("userRooms/" + myUid).set(roomId);
+          await db.ref("matchQueue/" + partnerUid).remove();
+          await db.ref("matchQueue/" + user.uid).remove();
+          await db.ref("userRooms/" + partnerUid).set(roomId);
+          await db.ref("userRooms/" + user.uid).set(roomId);
+          window.location.href = "chat.html?room=" + encodeURIComponent(roomId);
           return;
         }
-      }
 
-      const myQueueRef = db.ref("matchQueue/" + myUid);
-      await myQueueRef.set({
-        joinedAt: Date.now(),
-        
+        const myQueueRef = db.ref("matchQueue/" + user.uid);
+        await myQueueRef.set({ joinedAt: Date.now() });
+        myQueueRef.onDisconnect().remove();
+
+        db.ref("userRooms/" + user.uid).on("value", (snap) => {
+          const roomId = snap.val();
+          if (roomId) {
+            window.location.href = "chat.html?room=" + encodeURIComponent(roomId);
+          }
+        });
+      } catch (err) {
+        statusEl.textContent = "Error: " + err.message;
+      }
+    });
+  </script>
+</body>
+</html>
