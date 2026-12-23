@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chat - Mymensingh College Strangers Chat</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, sans-serif; }
+    body {
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: #09090b;
+      color: #f4f4f5;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px 14px;
+      background: #18181b;
+      border-bottom: 1px solid #27272a;
+    }
+    .title { font-size: 15px; font-weight: bold; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .btn {
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid #3f3f46;
+      background: #27272a;
+      color: #fff;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn.primary { background: #9333ea; border-color: #a855f7; }
+    .btn.danger { background: #7f1d1d; border-color: #dc2626; }
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      max-width: 78%;
+      padding: 10px 13px;
+      border-radius: 14px;
+      font-size: 14px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .mine { align-self: flex-end; background: #7e22ce; color: #fff; }
+    .theirs { align-self: flex-start; background: #27272a; color: #f4f4f5; }
+    .system { align-self: center; background: transparent; color: #a1a1aa; font-size: 12px; }
+    form {
+      display: flex;
+      gap: 8px;
+      padding: 12px;
+      background: #18181b;
+      border-top: 1px solid #27272a;
+    }
+    input {
+      flex: 1;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid #3f3f46;
+      background: #09090b;
+      color: #fff;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">Stranger Chat</div>
+    <div class="actions">
+      <button id="nextBtn" class="btn primary" type="button">Next Stranger</button>
+      <button id="reportBtn" class="btn" type="button">Report</button>
+      <button id="blockBtn" class="btn danger" type="button">Block</button>
+      <button id="leaveBtn" class="btn" type="button">Leave</button>
+    </div>
+  </header>
+
+  <div id="messages">
+    <div class="msg system">Connected to a stranger. Be respectful.</div>
+  </div>
+
+  <form id="chatForm">
+    <input id="msgInput" type="text" autocomplete="off" placeholder="Type a message..." required />
+    <button class="btn primary" type="submit">Send</button>
+  </form>
+
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="firebase-config.js"></script>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const roomId = params.get("room");
+    let currentUser = null;
+    let partnerUid = null;
+    const messagesEl = document.getElementById("messages");
+
+    function addSystemMessage(text) {
+      const div = document.createElement("div");
+      div.className = "msg system";
+      div.textContent = text;
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function renderMessage(msg, myUid) {
+      const div = document.createElement("div");
+      div.className = "msg " + (msg.uid === myUid ? "mine" : "theirs");
+      div.textContent = msg.text;
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    async function leaveRoom(targetPage) {
+      if (currentUser) {
+        await db.ref("userRooms/" + currentUser.uid).remove();
+      }
+      window.location.href = targetPage;
+    }
+
+    auth.onAuthStateChanged(async (user) => {
+      if (!user) {
+        window.location.href = "auth.html";
+        return;
+      }
+      if (!roomId) {
+        window.location.href = "finding.html";
+        return;
+      }
+      currentUser = user;
+
+      const roomSnap = await db.ref("rooms/" + roomId).once("value");
+      if (!roomSnap.exists()) {
+        window.location.href = "finding.html";
+        return;
+      }
+
+      const roomData = roomSnap.val();
+      const users = roomData.users || {};
+      partnerUid = Object.keys(users).find((uid) => uid !== user.uid) || null;
+
+      db.ref("rooms/" + roomId + "/messages").on("child_added", (snap) => {
+        const msg = snap.val();
+        if (msg && msg.text) renderMessage(msg, user.uid);
+      });
+
+      db.ref("userRooms/" + user.uid).on("value", (snap) => {
+        if (!snap.exists()) {
+          addSystemMessage("Chat ended.");
+        }
+      });
+    });
+
+    document.getElementById("chatForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!currentUser || !roomId) return;
+      const input = document.getElementById("msgInput");
+      const text = input.value.trim();
+      if (!text) return;
+
+      await db.ref("rooms/" + roomId + "/messages").push({
+        uid: currentUser.uid,
+        text,
+        createdAt: Date.now()
+      });
+      input.value = "";
+    });
+
+    document.getElementById("nextBtn").addEventListener("click", () => leaveRoom("finding.html"));
+    document.getElementById("leaveBtn").addEventListener("click", () => leaveRoom("index.html"));
+
+    document.getElementById("reportBtn").addEventListener("click", async () => {
+      if (!currentUser || !partnerUid) return;
+      await db.ref("reports").push({
+        reporterUid: currentUser.uid,
+        reportedUid: partnerUid,
+        roomId,
+        createdAt: Date.now()
+      });
+      addSystemMessage("Report submitted.");
+    });
+
+    document.getElementById("blockBtn").addEventListener("click", async () => {
+      if (!currentUser || !partnerUid) return;
+      await db.ref("blocks/" + currentUser.uid + "/" + partnerUid).set(true);
+      addSystemMessage("User blocked.");
+      await leaveRoom("finding.html");
+    });
+  </script>
+</body>
+</html>
